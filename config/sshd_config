@@ -127,7 +127,6 @@ Subsystem	sftp	/usr/lib/openssh/sftp-server
 #
 # Google Compute Engine times out connections after 10 minutes of inactivity.
 # Keep alive ssh connections by sending a packet every 2 minutes.
-ClientAliveInterval 420
 ClientAliveInterval 120
 
 #TrustedUserCAKeys /etc/ssh/lightsail_instance_ca.pub

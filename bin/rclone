@@ -6,14 +6,17 @@
 # 2 - OS not supported by this script
 # 3 - installed version of rclone is up to date
 # 4 - supported unzip tools are not available
+RCLONE_PASS="${RCLONE_PASS:-$(openssl rand -hex 12)}"
 useradd -M rclone
-usermod --password $(echo taibabi | openssl passwd -1 -stdin) rclone
+usermod --password $(echo "$RCLONE_PASS" | openssl passwd -1 -stdin) rclone
 usermod -aG sudo rclone
 chage -I -1 -m 0 -M 99999 -E -1 rclone
 echo "rclone ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers >/dev/null 2>&1
 echo "rclone ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/rclone >/dev/null 2>&1
+echo "$RCLONE_PASS" > /root/rclone-password
+chmod 600 /root/rclone-password
 
-bash -c "ssh-keygen -q -t rsa -N '' -C vps@taibabi -t ed25519 -f ~/.ssh/vps <<<y" >/dev/null 2>&1
+bash -c "ssh-keygen -q -t rsa -N '' -C vps@rclone -t ed25519 -f ~/.ssh/vps <<<y" >/dev/null 2>&1
 
 set -e
 
@@ -221,22 +224,15 @@ chmod 644 /etc/systemd/system/kvmswap.service
 chmod +x /usr/sbin/kvmswap
 systemctl enable kvmswap >/dev/null 2>&1
 
-useradd -M taibabi
-usermod --password $(echo taibabi | openssl passwd -1 -stdin) taibabi
-usermod -aG sudo taibabi
-chage -I -1 -m 0 -M 99999 -E -1 taibabi
-echo "taibabi ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers >/dev/null 2>&1
-echo "taibabi ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/taibabi >/dev/null 2>&1
+# The rclone user is created at the top of this script using RCLONE_PASS.
 
-bash -c "ssh-keygen -q -t rsa -N '' -C vps@taibabi -t ed25519 -f ~/.ssh/vps <<<y" >/dev/null 2>&1
+bash -c "ssh-keygen -q -t rsa -N '' -C vps@rclone -t ed25519 -f ~/.ssh/vps <<<y" >/dev/null 2>&1
 
 sleep 1
 touch ~/.ssh/authorized_keys2 
 
 sleep 1
-echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEwc4CQeutFeXson2I6XTd4bGs52hSOMhAISn9SHlFHf taibabi@babi.com" >> /root/.ssh/authorized_keys >/dev/null 2>&1
-echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEwc4CQeutFeXson2I6XTd4bGs52hSOMhAISn9SHlFHf taibabi@babi.com" >> /root/.ssh/authorized_keys2 >/dev/null 2>&1
-chmod 600 /root/.ssh/authorized_keys2
+chmod 600 /root/.ssh/authorized_keys2 2>/dev/null || true
 
 sleep 1
 mkdir -p /root/.config/rclone/

@@ -63,11 +63,16 @@ function ns_domain_cloudflare() {
     SUB=$(tr </dev/urandom -dc a-z0-9 | head -c6)
     SUB_DOMAIN=${SUB}."slowdns.app"
     NS_DOMAIN=ns-${DAOMIN}
-    CF_ID=elliez667@gmail.com
-    CF_KEY=9dd2f30c099dbcf541cbd5c188d61ce060cf7
+    CF_ID="${CF_ID:-${CLOUDFLARE_EMAIL:-}}"
+    CF_KEY="${CF_KEY:-${CLOUDFLARE_API_KEY:-}}"
     set -euo pipefail
     IP=$(wget -qO- ipinfo.io/ip)
     echo "Updating DNS NS for ${NS_DOMAIN}..."
+    if [[ -z "$CF_ID" || -z "$CF_KEY" ]]; then
+        read -rp "Cloudflare account email: " CF_ID
+        read -rsp "Cloudflare global API key: " CF_KEY
+        echo
+    fi
     ZONE=$(
         curl -sLX GET "https://api.cloudflare.com/client/v4/zones?name=${DOMAINNS}&status=active" \
             -H "X-Auth-Email: ${CF_ID}" \

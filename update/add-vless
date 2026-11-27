@@ -13,9 +13,12 @@ PUB=$(cat /etc/slowdns/server.pub)
 CITY=$(cat /etc/xray/city)
 NS=$(cat /etc/xray/dns)
 TIMES="10"
-CHATID="-1001891259267"
-KEY="2145515560:AAE9WqfxZzQC-FYF1VUprICGNomVfv6OdTU"
-URL="https://api.telegram.org/bot$KEY/sendMessage"
+CHATID="${TELEGRAM_CHAT_ID:-}"
+KEY="${TELEGRAM_BOT_TOKEN:-}"
+URL=""
+if [[ -n "$KEY" && -n "$CHATID" ]]; then
+  URL="https://api.telegram.org/bot$KEY/sendMessage"
+fi
 clear
 until [[ $user =~ ^[a-zA-Z0-9_]+$ && ${CLIENT_EXISTS} == '0' ]]; do
   echo -e "\033[1;93m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
@@ -52,7 +55,7 @@ cat >/var/www/html/vless-$user.txt <<-END
              P R O J E C T  O F  N E V E R M O R E S S H
                        [Freedom Internet]
 ====================================================================
-        https://github.com/NevermoreSSH/VVV
+        https://github.com/KurosakiTG/multiPortBeta
 ====================================================================
               Format Vless WS (CDN)
 ====================================================================

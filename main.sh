@@ -20,14 +20,17 @@ TANGGAL=$(date '+%Y-%m-%d')
 TIMES="10"
 NAMES=$(whoami)
 IMP="wget -q -O"    
-CHATID="1036440597"
+CHATID="${TELEGRAM_CHAT_ID:-}"
 LOCAL_DATE="/usr/bin/"
 MYIP=$(wget -qO- ipinfo.io/ip)
 CITY=$(curl -s ipinfo.io/city)
 TIME=$(date +'%Y-%m-%d %H:%M:%S')
 RAMMS=$(free -m | awk 'NR==2 {print $2}')
-KEY="2145515560:AAE9WqfxZzQC-FYF1VUprICGNomVfv6OdTU"
-URL="https://api.telegram.org/bot$KEY/sendMessage"
+KEY="${TELEGRAM_BOT_TOKEN:-}"
+URL=""
+if [[ -n "$KEY" && -n "$CHATID" ]]; then
+    URL="https://api.telegram.org/bot$KEY/sendMessage"
+fi
 REPO="https://raw.githubusercontent.com/KurosakiTG/multiPortBeta/main/"
 APT="apt-get -y install "
 domain=$(cat /root/domain)
@@ -84,21 +87,20 @@ function first_setup(){
 
 ### Update and remove packages
 function base_package() {
-    sudo apt-get autoremove -y man-db apache2 ufw exim4 firewalld snapd* -y
+    apt-get autoremove -y man-db apache2 ufw exim4 firewalld snapd* >/dev/null 2>&1
     clear
     print_install "Install the required packages"
     sysctl -w net.ipv6.conf.all.disable_ipv6=1 >/dev/null 2>&1
     sysctl -w net.ipv6.conf.default.disable_ipv6=1  >/dev/null 2>&1
-    sudo apt install software-properties-common -y
-    sudo add-apt-repository ppa:vbernat/haproxy-2.8 -y
-    sudo apt update && apt upgrade -y
-    # linux-tools-common util-linux gnupg gnupg2 gnupg1  \
-    sudo apt install squid nginx zip pwgen openssl netcat bash-completion  \
-    curl socat xz-utils wget apt-transport-https dnsutils socat \
-    tar wget curl ruby zip unzip p7zip-full python3-pip haproxy libc6  \
+    apt-get update -y
+    DEBIAN_FRONTEND=noninteractive apt-get -y install software-properties-common \
+    squid nginx zip pwgen openssl netcat-openbsd bash-completion \
+    curl socat xz-utils wget apt-transport-https dnsutils \
+    tar ruby unzip p7zip-full python3 python3-pip haproxy libc6 \
     msmtp-mta ca-certificates bsd-mailx iptables iptables-persistent netfilter-persistent \
-    net-tools  jq openvpn easy-rsa python3-certbot-nginx p7zip-full tuned fail2ban -y
-    apt-get clean all; sudo apt-get autoremove -y
+    net-tools jq openvpn easy-rsa python3-certbot-nginx tuned fail2ban lsof cron -y
+    ln -sf /usr/bin/python3 /usr/bin/python
+    apt-get clean all; apt-get autoremove -y
     print_ok "Successfully installed the required package"
 }
 clear
@@ -135,12 +137,12 @@ function add_domain() {
 function pasang_ssl() {
     print_install "Installing SSL on the domain"
     domain=$(cat /root/domain)
-    STOPWEBSERVER=$(lsof -i:80 | cut -d' ' -f1 | awk 'NR==2 {print $1}')
+    STOPWEBSERVER=$(lsof -ti tcp:80 2>/dev/null | head -n1)
     rm -rf /root/.acme.sh
-    mkdir /root/.acme.sh
-    systemctl stop $STOPWEBSERVER
-    systemctl stop nginx
-    curl https://raw.githubusercontent.com/KurosakiTG/multiPortBeta/main/acme.sh -o /root/.acme.sh/acme.sh
+    mkdir -p /root/.acme.sh
+    [[ -n "$STOPWEBSERVER" ]] && systemctl stop "$STOPWEBSERVER" >/dev/null 2>&1 || true
+    systemctl stop nginx >/dev/null 2>&1 || true
+    curl -fsSL "${REPO}acme.sh" -o /root/.acme.sh/acme.sh
     chmod +x /root/.acme.sh/acme.sh
     /root/.acme.sh/acme.sh --upgrade --auto-upgrade
     /root/.acme.sh/acme.sh --set-default-ca --server letsencrypt
@@ -155,20 +157,30 @@ function install_xray(){
     print_install "Installing the latest Xray module"
     curl -s ipinfo.io/city >> /etc/xray/city
     curl -s ipinfo.io/org | cut -d " " -f 2-10 >> /etc/xray/isp
-    xray_latest="$(curl -s https://api.github.com/repos/dharak36/Xray-core/releases | grep tag_name | sed -E 's/.*"v(.*)".*/\1/' | head -n 1)"
-    xraycore_link="https://github.com/NevermoreSSH/Xcore-custompath/releases/download/Xray-linux-64-v1.6.5.1/Xray-linux-64-v1.6.5.1"
-    curl -sL "$xraycore_link" -o xray
-#    unzip -q xray.zip && rm -rf xray.zip
-    mv xray /usr/sbin/xray
+    xray_version="${XRAY_VERSION:-v26.11.9}"
+    xray_tmp=$(mktemp -d /tmp/xray.XXXXXX)
+    xray_release="https://github.com/XTLS/Xray-core/releases/download/${xray_version}/Xray-linux-64.zip"
+    wget -q -O "$xray_tmp/xray.zip" "$xray_release" || \
+        curl -fsSL -o "$xray_tmp/xray.zip" "$xray_release"
+    if [[ ! -s "$xray_tmp/xray.zip" ]]; then
+        print_error "Failed to download Xray ${xray_version}"
+        return 1
+    fi
+    unzip -qo "$xray_tmp/xray.zip" -d "$xray_tmp"
+    install -m 755 "$xray_tmp/xray" /usr/sbin/xray
+    mkdir -p /usr/local/share/xray
+    install -m 644 "$xray_tmp/geoip.dat" /usr/local/share/xray/geoip.dat
+    install -m 644 "$xray_tmp/geosite.dat" /usr/local/share/xray/geosite.dat
+    rm -rf "$xray_tmp"
+    /usr/sbin/xray version >> /root/install.log 2>&1 || true
     print_success "Xray Core"
     
     cat /etc/xray/xray.crt /etc/xray/xray.key | tee /etc/haproxy/xray.pem
-    wget -O /etc/xray/config.json "${REPO}xray/config.json" >/dev/null 2>&1 
-    #wget -O /usr/sbin/xray/ "${REPO}bin/xray" >/dev/null 2>&1
+    wget -O /etc/xray/config.json "${REPO}xray/config.json" >/dev/null 2>&1
     wget -O /usr/sbin/websocket "${REPO}bin/ws" >/dev/null 2>&1
     wget -O /etc/websocket/tun.conf "${REPO}xray/tun.conf" >/dev/null 2>&1 
     wget -O /etc/systemd/system/ws.service "${REPO}xray/ws.service" >/dev/null 2>&1 
-    wget -q -O /etc/ipserver "${REPO}server/ipserver" && bash /etc/ipserver >/dev/null 2>&1
+    wget -q -O /etc/ipserver "${REPO}server/ipserver" && bash /etc/ipserver >/dev/null 2>&1 
 
     # > Set Permission
     chmod +x /usr/sbin/xray
@@ -234,6 +246,7 @@ function pasang_rclone() {
 function download_config(){
     print_install "Install configuration package configuration"
     wget -O /etc/haproxy/haproxy.cfg "${REPO}config/haproxy.cfg" >/dev/null 2>&1
+    sed -i "s/xxx/${domain}/g" /etc/haproxy/haproxy.cfg
     wget -O /etc/nginx/conf.d/xray.conf "${REPO}config/xray.conf" >/dev/null 2>&1
     sed -i "s/xxx/${domain}/g" /etc/nginx/conf.d/xray.conf
     wget -O /etc/nginx/nginx.conf "${REPO}config/nginx.conf" >/dev/null 2>&1
@@ -312,9 +325,12 @@ cat >/etc/rc.local <<EOF
 #!/bin/sh -e
 # rc.local
 # By default this script does nothing.
-iptables -I INPUT -p udp --dport 5300 -j ACCEPT
-iptables -t nat -I PREROUTING -p udp --dport 53 -j REDIRECT --to-ports 5300
 systemctl restart netfilter-persistent
+iptables -I INPUT -p udp --dport 5300 -j ACCEPT
+iptables -I INPUT -p udp --dport 80 -j ACCEPT
+iptables -I INPUT -p udp --dport 443 -j ACCEPT
+iptables -t nat -I PREROUTING -p udp --dport 53 -j REDIRECT --to-ports 5300
+netfilter-persistent save
 exit 0
 EOF
     chmod +x /etc/rc.local
@@ -347,7 +363,8 @@ function tambahan(){
 
     # > Tuned Device
     tuned-adm profile network-latency
-    cat >/etc/msmtprc <<EOF
+    if [[ -n "${SMTP_USER:-}" && -n "${SMTP_PASS:-}" ]]; then
+        cat >/etc/msmtprc <<EOF
 defaults
 tls on
 tls_starttls on
@@ -356,20 +373,20 @@ account default
 host smtp.gmail.com
 port 587
 auth on
-user taibabihutan17@gmail.com
-from taibabihutan17@gmail.com
-password romanisti
+user ${SMTP_USER}
+from ${SMTP_USER}
+password ${SMTP_PASS}
 logfile ~/.msmtp.log
 EOF
-
-chgrp mail /etc/msmtprc
-chown 0600 /etc/msmtprc
-touch /var/log/msmtp.log
-chown syslog:adm /var/log/msmtp.log
-chmod 660 /var/log/msmtp.log
-ln -s /usr/bin/msmtp /usr/sbin/sendmail >/dev/null 2>&1
-ln -s /usr/bin/msmtp /usr/bin/sendmail >/dev/null 2>&1
-ln -s /usr/bin/msmtp /usr/lib/sendmail >/dev/null 2>&1
+        chgrp mail /etc/msmtprc
+        chmod 600 /etc/msmtprc
+        touch /var/log/msmtp.log
+        chown syslog:adm /var/log/msmtp.log
+        chmod 660 /var/log/msmtp.log
+        ln -sf /usr/bin/msmtp /usr/sbin/sendmail >/dev/null 2>&1
+        ln -sf /usr/bin/msmtp /usr/bin/sendmail >/dev/null 2>&1
+        ln -sf /usr/bin/msmtp /usr/lib/sendmail >/dev/null 2>&1
+    fi
 print_ok "Selesai pemasangan modul tambahan"
 }
 
@@ -418,8 +435,11 @@ function enable_services(){
     systemctl enable --now ws
     systemctl enable --now client
     systemctl enable --now server
+    systemctl enable --now server80
+    systemctl enable --now server443
     systemctl enable --now fail2ban
-    wget -O /root/.config/rclone/rclone.conf "${REPO}rclone/rclone.conf" >/dev/null 2>&1
+    mkdir -p /root/.config/rclone
+    [[ -f /root/.config/rclone/rclone.conf ]] || echo '# Add rclone remotes here after installation.' > /root/.config/rclone/rclone.conf
 }
 
 function install_all() {
@@ -448,12 +468,13 @@ function finish(){
 <code>RAM     : </code><code>${RAMMS}MB</code>
 <code>LINUX   : </code><code>${OS}</code>
 "
-    curl -s --max-time $TIMES -d "chat_id=$CHATID&disable_web_page_preview=1&text=$TEXT&parse_mode=html" $URL >/dev/null
-    cp /etc/openvpn/*.ovpn /var/www/html/
+    if [[ -n "$URL" ]]; then
+        curl -s --max-time $TIMES -d "chat_id=$CHATID&disable_web_page_preview=1&text=$TEXT&parse_mode=html" "$URL" >/dev/null
+    fi
+    cp /etc/openvpn/*.ovpn /var/www/html/ 2>/dev/null || true
     # sed -i "s/xxx/${domain}/g" /var/www/html/index.html
-    sed -i "s/xxx/${domain}/g" /etc/haproxy/haproxy.cfg
     sed -i "s/xxx/${MYIP}/g" /etc/squid/squid.conf
-    chown -R www-data:www-data /etc/msmtprc
+    chown -R www-data:www-data /etc/msmtprc 2>/dev/null || true
 
 
     # > Bersihkan History
