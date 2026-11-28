@@ -2,17 +2,23 @@
 REPOS="https://raw.githubusercontent.com/KurosakiTG/multiPortBeta/main/"
 CF_ID="${CF_ID:-${CLOUDFLARE_EMAIL:-}}"
 CF_KEY="${CF_KEY:-${CLOUDFLARE_API_KEY:-}}"
+CF_ZONE_ID="${CF_ZONE_ID:-${CLOUDFLARE_ZONE_ID:-}}"
 
-DOMAIN=$(cat /root/domain)
-DOMAIN_PATH=$(cat /etc/xray/domain)
-PUBLIC_IP=$(curl -sS --max-time 10 ipv4.icanhazip.com 2>/dev/null || wget -qO- ipinfo.io/ip 2>/dev/null)
+DOMAIN=$(cat /root/domain 2>/dev/null || true)
+DOMAIN_PATH=$(cat /etc/xray/domain 2>/dev/null || true)
+[[ -n "$DOMAIN" ]] || DOMAIN="$DOMAIN_PATH"
+if [[ -z "$DOMAIN" ]]; then
+    echo "No domain found in /root/domain or /etc/xray/domain" >&2
+    exit 1
+fi
+
+PUBLIC_IP=$(curl -sS --max-time 10 ipv4.icanhazip.com 2>/dev/null || \
+            wget -qO- --timeout=10 ipinfo.io/ip 2>/dev/null || true)
 
 DEFAULT_NS="ns-${DOMAIN}"
-DEFAULT_TARGET="${DOMAIN_PATH:-${DOMAIN}}"
-
 NS_INPUT="${SLOWDNS_NS:-}"
 if [[ -z "$NS_INPUT" ]]; then
-    read -rp "SlowDNS nameserver [${DEFAULT_NS}]: " NS_INPUT
+    read -rp "SlowDNS nameserver [${DEFAULT_NS}]: " NS_INPUT || NS_INPUT=""
 fi
 NS_INPUT="${NS_INPUT:-$DEFAULT_NS}"
 NS_INPUT="${NS_INPUT%.}"
@@ -20,10 +26,15 @@ if [[ "$NS_INPUT" != *.* ]]; then
     NS_INPUT="${NS_INPUT}.${DOMAIN}"
 fi
 NS_DOMAIN="$NS_INPUT"
+if [[ ! "$NS_DOMAIN" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]]; then
+    echo "Invalid SlowDNS nameserver: ${NS_DOMAIN}" >&2
+    exit 1
+fi
 
+DEFAULT_TARGET="${NS_DOMAIN}"
 NS_TARGET_INPUT="${SLOWDNS_TARGET:-}"
 if [[ -z "$NS_TARGET_INPUT" ]]; then
-    read -rp "SlowDNS nameserver target [${DEFAULT_TARGET}]: " NS_TARGET_INPUT
+    read -rp "SlowDNS nameserver target [${DEFAULT_TARGET}]: " NS_TARGET_INPUT || NS_TARGET_INPUT=""
 fi
 NS_TARGET="${NS_TARGET_INPUT:-$DEFAULT_TARGET}"
 NS_TARGET="${NS_TARGET%.}"
@@ -32,25 +43,99 @@ if [[ "$NS_TARGET" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     PUBLIC_IP="$NS_TARGET"
     NS_TARGET="$NS_DOMAIN"
 fi
-
-if [[ -z "$PUBLIC_IP" ]]; then
-    echo "Could not determine the public IPv4 address" >&2
+if [[ "$NS_TARGET" != *.* ]]; then
+    NS_TARGET="${NS_TARGET}.${DOMAIN}"
+fi
+if [[ ! "$NS_TARGET" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]]; then
+    echo "Invalid SlowDNS nameserver target: ${NS_TARGET}" >&2
     exit 1
 fi
 
-if [[ "$NS_DOMAIN" != "$DOMAIN" && "$NS_DOMAIN" != *."$DOMAIN" ]]; then
-    echo "SlowDNS nameserver must be inside ${DOMAIN} (for example: ns-${DOMAIN})" >&2
+if [[ -z "$PUBLIC_IP" ]]; then
+    read -rp "VPS public IPv4 address (blank skips the A record): " PUBLIC_IP || PUBLIC_IP=""
+fi
+
+mkdir -p /etc/slowdns
+printf '%s\n' "$NS_DOMAIN" >/etc/xray/dns
+printf '%s\n' "$NS_DOMAIN" >/etc/slowdns/nameserver
+printf '%s\n' "$NS_TARGET" >/etc/slowdns/target
+if [[ -n "$PUBLIC_IP" ]]; then
+    printf '%s\n' "$PUBLIC_IP" >/etc/slowdns/public-ip
+fi
+
+setup_dnstt() {
+    local workdir
+    workdir=$(mktemp -d /tmp/slowdns.XXXXXX)
+    cd "$workdir" || return 1
+
+    wget -q -O dnstt-server "${REPOS}slowdns/dnstt-server"
+    wget -q -O dnstt-client "${REPOS}slowdns/dnstt-client"
+    [[ -s dnstt-server && -s dnstt-client ]] || {
+        echo "Failed to download dnstt binaries" >&2
+        cd /
+        rm -rf "$workdir"
+        return 1
+    }
+    chmod +x dnstt-server dnstt-client
+
+    install -m 755 dnstt-server /etc/slowdns/dnstt-server
+    install -m 755 dnstt-client /etc/slowdns/dnstt-client
+
+    if [[ ! -s /etc/slowdns/server.key || ! -s /etc/slowdns/server.pub ]]; then
+        ./dnstt-server -gen-key -privkey-file /etc/slowdns/server.key -pubkey-file /etc/slowdns/server.pub
+    fi
+
+    local unit
+    for unit in client server server80 server443; do
+        wget -q -O "/etc/systemd/system/${unit}.service" "${REPOS}slowdns/${unit}"
+        [[ -s "/etc/systemd/system/${unit}.service" ]] || {
+            echo "Failed to download ${unit}.service" >&2
+            cd /
+            rm -rf "$workdir"
+            return 1
+        }
+        sed -i "s/xxxx/${NS_DOMAIN}/g" "/etc/systemd/system/${unit}.service"
+        chmod 644 "/etc/systemd/system/${unit}.service"
+    done
+
+    cd /
+    rm -rf "$workdir"
+}
+
+if ! setup_dnstt; then
+    echo "SlowDNS local setup failed; Cloudflare update was not attempted." >&2
     exit 1
+fi
+
+for port in 5300 80 443; do
+    iptables -C INPUT -p udp --dport "$port" -j ACCEPT 2>/dev/null || \
+        iptables -I INPUT -p udp --dport "$port" -j ACCEPT 2>/dev/null || true
+done
+
+systemctl daemon-reload
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl enable --now client server server80 server443 >/dev/null 2>&1 || true
+fi
+
+echo "SlowDNS local units installed for ${NS_DOMAIN}"
+echo "SlowDNS public key: /etc/slowdns/server.pub"
+echo "SlowDNS nameserver: $(cat /etc/xray/dns)"
+
+if [[ -z "$CF_ID" || -z "$CF_KEY" ]]; then
+    read -rp "Cloudflare account email (blank skips DNS update): " CF_ID || CF_ID=""
+    if [[ -n "$CF_ID" ]]; then
+        read -rsp "Cloudflare global API key: " CF_KEY || CF_KEY=""
+        echo
+    fi
 fi
 
 if [[ -z "$CF_ID" || -z "$CF_KEY" ]]; then
-    read -rp "Cloudflare account email: " CF_ID
-    read -rsp "Cloudflare global API key: " CF_KEY
-    echo
+    echo "Cloudflare credentials not supplied; SlowDNS units are installed but DNS records were not updated."
+    echo "Rerun this script later with CF_ID/CF_KEY to update the records."
+    exit 0
 fi
 
-set -euo pipefail
-
+set -u
 CF_API="https://api.cloudflare.com/client/v4"
 CF_HEADERS=(-H "X-Auth-Email: ${CF_ID}" -H "X-Auth-Key: ${CF_KEY}" -H "Content-Type: application/json")
 
@@ -62,66 +147,70 @@ api_write() {
     local method="$1"
     local endpoint="$2"
     local payload="$3"
-    curl -fsSLX "$method" "${CF_API}${endpoint}" "${CF_HEADERS[@]}" --data "$payload" | jq -e '.success == true' >/dev/null
+    local response
+    response=$(curl -fsSLX "$method" "${CF_API}${endpoint}" "${CF_HEADERS[@]}" --data "$payload") || return 1
+    jq -e '.success == true' <<<"$response" >/dev/null
 }
 
-ZONE=$(
-    api_get "/zones?name=${DOMAIN}&status=active&per_page=50" |
-    jq -r '.result[0].id // empty'
-)
-if [[ -z "$ZONE" || "$ZONE" == "null" ]]; then
-    echo "Cloudflare zone not found for ${DOMAIN}" >&2
-    exit 1
-fi
+find_zone() {
+    if [[ -n "$CF_ZONE_ID" ]]; then
+        printf '%s' "$CF_ZONE_ID"
+        return 0
+    fi
+
+    local candidate="$NS_DOMAIN"
+    local zone
+    while [[ "$candidate" == *.* ]]; do
+        zone=$(api_get "/zones?name=${candidate}&status=active&per_page=50" 2>/dev/null | \
+               jq -r '.result[0].id // empty' 2>/dev/null || true)
+        if [[ -n "$zone" && "$zone" != "null" ]]; then
+            printf '%s' "$zone"
+            return 0
+        fi
+        candidate="${candidate#*.}"
+    done
+    return 1
+}
 
 upsert_record() {
-    local type="$1"
-    local name="$2"
-    local content="$3"
+    local zone="$1"
+    local type="$2"
+    local name="$3"
+    local content="$4"
     local payload
     local record_id
 
     payload=$(jq -nc --arg type "$type" --arg name "$name" --arg content "$content" \
         '{type:$type, name:$name, content:$content, proxied:false, ttl:1}')
 
-    record_id=$(
-        api_get "/zones/${ZONE}/dns_records?type=${type}&name=${name}&per_page=50" |
-        jq -r '.result[0].id // empty'
-    )
+    record_id=$(api_get "/zones/${zone}/dns_records?type=${type}&name=${name}&per_page=50" 2>/dev/null | \
+                jq -r '.result[0].id // empty' 2>/dev/null || true)
 
     if [[ -n "$record_id" && "$record_id" != "null" ]]; then
-        api_write PUT "/zones/${ZONE}/dns_records/${record_id}" "$payload"
+        api_write PUT "/zones/${zone}/dns_records/${record_id}" "$payload"
     else
-        api_write POST "/zones/${ZONE}/dns_records" "$payload"
+        api_write POST "/zones/${zone}/dns_records" "$payload"
     fi
 }
 
-echo "Updating SlowDNS NS ${NS_DOMAIN} -> ${NS_TARGET} (${PUBLIC_IP})"
-upsert_record A "$NS_DOMAIN" "$PUBLIC_IP"
-upsert_record NS "$NS_DOMAIN" "$NS_TARGET"
+update_cloudflare() {
+    local zone
+    if ! zone=$(find_zone); then
+        echo "Cloudflare zone not found for ${NS_DOMAIN}" >&2
+        return 1
+    fi
 
-echo "$NS_DOMAIN" >/etc/xray/dns
-
-setup_dnstt() {
-    workdir=$(mktemp -d /tmp/slowdns.XXXXXX)
-    cd "$workdir"
-
-    mkdir -p /etc/slowdns
-    wget -q -O dnstt-server "${REPOS}slowdns/dnstt-server"
-    wget -q -O dnstt-client "${REPOS}slowdns/dnstt-client"
-    chmod +x dnstt-server dnstt-client
-    ./dnstt-server -gen-key -privkey-file server.key -pubkey-file server.pub
-
-    mv dnstt-server dnstt-client server.key server.pub /etc/slowdns/
-
-    for unit in client server server80 server443; do
-        wget -q -O "/etc/systemd/system/${unit}.service" "${REPOS}slowdns/${unit}"
-        sed -i "s/xxxx/${NS_DOMAIN}/g" "/etc/systemd/system/${unit}.service"
-    done
-
-    cd /
-    rm -rf "$workdir"
+    echo "Updating SlowDNS records in zone ${zone}"
+    if [[ -n "$PUBLIC_IP" ]]; then
+        upsert_record "$zone" A "$NS_DOMAIN" "$PUBLIC_IP" || return 1
+    else
+        echo "No public IP supplied; skipped A record for ${NS_DOMAIN}"
+    fi
+    upsert_record "$zone" NS "$NS_DOMAIN" "$NS_TARGET" || return 1
 }
 
-setup_dnstt
-echo "SlowDNS nameserver configured: ${NS_DOMAIN}"
+if update_cloudflare; then
+    echo "SlowDNS Cloudflare records updated: ${NS_DOMAIN} -> ${NS_TARGET}"
+else
+    echo "WARNING: SlowDNS Cloudflare update failed. Local units are installed; rerun this script after fixing the zone/credentials." >&2
+fi

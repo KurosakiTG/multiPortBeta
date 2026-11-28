@@ -231,7 +231,7 @@ function install_slowdns(){
     print_install "Installing the SlowDNS Server module"
     wget -q -O /tmp/nameserver "${REPO}slowdns/nameserver" >/dev/null 2>&1
     chmod +x /tmp/nameserver
-    bash /tmp/nameserver | tee /root/install.log
+    bash /tmp/nameserver 2>&1 | tee -a /root/install.log
     print_success "SlowDNS"
 }
 
