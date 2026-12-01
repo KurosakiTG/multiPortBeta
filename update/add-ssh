@@ -70,7 +70,7 @@ Proxy Squid 2    : 8000
 Proxy Squid 3    : 8080
 BadVPN UDP       : 7100, 7200, 7300
 __________________________________
-Payload WSS: GET wss://BUG.COM/ HTTP/1.1[crlf]Host: $domain[crlf]Upgrade: websocket[crlf][crlf] 
+Payload WSS: GET / HTTP/1.1[crlf]Host: $domain[crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf]Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==[crlf]Sec-WebSocket-Version: 13[crlf][crlf] 
 __________________________________
 OpenVPN WS SSL : https://$domain:81/"$domain"-ws-ssl.ovpn
 OpenVPN SSL : https://$domain:81/"$domain"-ssl.ovpn
@@ -107,7 +107,7 @@ TEXT="
 <code>Proxy Squid      : 3128</code>
 <code>BadVPN UDP       : 7100, 7200, 7300</code>
 <code>───────────────────────────</code>
-<code>Payload WSS      : </code><code>GET wss://BUG.COM/ HTTP/1.1[crlf]Host: $domain[crlf]Upgrade: websocket[crlf][crlf]</code>
+<code>Payload WSS      : </code><code>GET / HTTP/1.1[crlf]Host: $domain[crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf]Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==[crlf]Sec-WebSocket-Version: 13[crlf][crlf]</code>
 <code>───────────────────────────</code>
 <code>OpenVPN WS SSL   : </code>https://$domain:81/"$domain"-ws-ssl.ovpn
 <code>OpenVPN SSL      : </code>https://$domain:81/"$domain"-ssl.ovpn
@@ -146,7 +146,7 @@ echo -e "Port OVPN UDP    : 2200" | tee -a /etc/nevermoressh/user.log
 echo -e "Proxy Squid      : 3128" | tee -a /etc/nevermoressh/user.log
 echo -e "BadVPN UDP       : 7100, 7200, 7300" | tee -a /etc/nevermoressh/user.log
 echo -e "\033[1;93m───────────────────────────\033[0m" | tee -a /etc/nevermoressh/user.log
-echo -e "Payload WSS      : GET wss://BUG.COM/ HTTP/1.1[crlf]Host: $domain[crlf]Upgrade: websocket[crlf][crlf]" | tee -a /etc/nevermoressh/user.log
+echo -e "Payload WSS      : GET / HTTP/1.1[crlf]Host: $domain[crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf]Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==[crlf]Sec-WebSocket-Version: 13[crlf][crlf]" | tee -a /etc/nevermoressh/user.log
 echo -e "\033[1;93m───────────────────────────\033[0m" | tee -a /etc/nevermoressh/user.log
 echo -e "OpenVPN WS SSL   : https://$domain:81/"$domain"-ws-ssl.ovpn" | tee -a /etc/nevermoressh/user.log
 echo -e "OpenVPN SSL      : https://$domain:81/"$domain"-ssl.ovpn" | tee -a /etc/nevermoressh/user.log
