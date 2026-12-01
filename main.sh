@@ -82,7 +82,17 @@ function first_setup(){
 
     echo iptables-persistent iptables-persistent/autosave_v4 boolean true | debconf-set-selections
     echo iptables-persistent iptables-persistent/autosave_v6 boolean true | debconf-set-selections
-    
+
+    # Keep the connection-tracking table from filling up under scanner load.
+    # A full table makes every new connection (including loopback) time out.
+    cat >/etc/sysctl.d/99-nevermoressh.conf <<'EOF'
+net.netfilter.nf_conntrack_max = 262144
+net.netfilter.nf_conntrack_tcp_timeout_established = 86400
+net.netfilter.nf_conntrack_tcp_timeout_time_wait = 30
+EOF
+    modprobe nf_conntrack >/dev/null 2>&1 || true
+    sysctl --system >/dev/null 2>&1 || true
+
 }
 
 ### Update and remove packages
@@ -98,7 +108,7 @@ function base_package() {
     curl socat xz-utils wget apt-transport-https dnsutils \
     tar ruby unzip p7zip-full python3 python3-pip haproxy libc6 \
     msmtp-mta ca-certificates bsd-mailx iptables iptables-persistent netfilter-persistent \
-    net-tools jq openvpn easy-rsa python3-certbot-nginx tuned fail2ban lsof cron -y
+    net-tools jq openvpn easy-rsa python3-certbot-nginx tuned fail2ban lsof cron conntrack -y
     ln -sf /usr/bin/python3 /usr/bin/python
     apt-get clean all; apt-get autoremove -y
     print_ok "Successfully installed the required package"
@@ -337,6 +347,31 @@ EOF
     print_ok "Konfigurasi file selesai"
 }
 
+### Firewall / Service hardening
+function harden_services(){
+    print_install "Applying firewall and fail2ban hardening"
+
+    # Never ban loopback: HAProxy -> nginx -> ws all talk over 127.0.0.1.
+    mkdir -p /etc/fail2ban
+    if [[ ! -f /etc/fail2ban/jail.local ]]; then
+        cat >/etc/fail2ban/jail.local <<'EOF'
+[DEFAULT]
+ignoreip = 127.0.0.1/8 ::1
+EOF
+    fi
+
+    # These listeners are internal only. 10015/10012 are ws-epro, while
+    # 10030/10040/18020 are nginx and must only receive local traffic.
+    for port in 10012 10015 10030 10040 18020; do
+        iptables -C INPUT -p tcp --dport "$port" ! -s 127.0.0.1 -j DROP >/dev/null 2>&1 || \
+            iptables -I INPUT -p tcp --dport "$port" ! -s 127.0.0.1 -j DROP
+    done
+
+    netfilter-persistent save >/dev/null 2>&1 || true
+    systemctl restart fail2ban >/dev/null 2>&1 || true
+    print_ok "Firewall and fail2ban hardening applied"
+}
+
 ### Additional
 function tambahan(){
     print_install "Installing additional modules"
@@ -451,6 +486,7 @@ function install_all() {
     install_ovpn >> /root/install.log
     install_slowdns >> /root/install.log
     download_config >> /root/install.log
+    harden_services >> /root/install.log
     enable_services >> /root/install.log
     tambahan >> /root/install.log
     pasang_rclone >> /root/install.log
