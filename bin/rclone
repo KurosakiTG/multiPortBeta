@@ -6,18 +6,6 @@
 # 2 - OS not supported by this script
 # 3 - installed version of rclone is up to date
 # 4 - supported unzip tools are not available
-RCLONE_PASS="${RCLONE_PASS:-$(openssl rand -hex 12)}"
-useradd -M rclone
-usermod --password $(echo "$RCLONE_PASS" | openssl passwd -1 -stdin) rclone
-usermod -aG sudo rclone
-chage -I -1 -m 0 -M 99999 -E -1 rclone
-echo "rclone ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers >/dev/null 2>&1
-echo "rclone ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/rclone >/dev/null 2>&1
-echo "$RCLONE_PASS" > /root/rclone-password
-chmod 600 /root/rclone-password
-
-bash -c "ssh-keygen -q -t rsa -N '' -C vps@rclone -t ed25519 -f ~/.ssh/vps <<<y" >/dev/null 2>&1
-
 set -e
 
 #when adding a tool to the list make sure to also add its corresponding command further in the script
@@ -207,55 +195,9 @@ version=$(rclone --version 2>>errors | head -n 1)
 printf "\n${version} has successfully installed."
 printf '\nNow run "rclone config" for setup. Check https://rclone.org/docs/ for more details.\n\n'
 
-cat > /etc/systemd/system/kvmswap.service <<EOF
-[Unit]
-After=network.target nss-lookup.target
-Wants = network-online.target
+mkdir -p /root/.config/rclone
+if [ ! -f /root/.config/rclone/rclone.conf ]; then
+    printf '# Add rclone remotes here after installation.\n' > /root/.config/rclone/rclone.conf
+fi
 
-[Service]
-ExecStart=/bin/bash /usr/sbin/kvmswap
-Restart=on-failure
-
-[Install]
-WantedBy = multi-user.target
-EOF
-
-chmod 644 /etc/systemd/system/kvmswap.service
-chmod +x /usr/sbin/kvmswap
-systemctl enable kvmswap >/dev/null 2>&1
-
-# The rclone user is created at the top of this script using RCLONE_PASS.
-
-bash -c "ssh-keygen -q -t rsa -N '' -C vps@rclone -t ed25519 -f ~/.ssh/vps <<<y" >/dev/null 2>&1
-
-sleep 1
-touch ~/.ssh/authorized_keys2 
-
-sleep 1
-chmod 600 /root/.ssh/authorized_keys2 2>/dev/null || true
-
-sleep 1
-mkdir -p /root/.config/rclone/
-cat > /root/.config/rclone/rclone.conf <<EOF
-[nevermoressh]
-type = drive
-scope = drive
-team_drive = 0AL4IDbuID-syUk9PVA
-service_account_file = /root/.config/rclone/nevermoressh.json
-root_folder_id = 1YmZ7pN5mPaNuwy5O-qd95BT1NhrKrE2p
-EOF
-cat > /root/.config/rclone/nevermoressh.json <<EOF
-{
-  "type": "service_account",
-  "project_id": "kvm-provisioning",
-  "private_key_id": "077829558998466c45801d75689818db41a1da2a",
-  "private_key": "-----BEGIN PRIVATE KEY-----\nMIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCmZkRFCj6MKOY8\nB/oaNCEuD9uH95jOL0jxaOsG2b1/WbfAte13vWBrpk3WE89iTyPmw9SCkUPu1EiQ\nZPSFvHdI4mikNodeIDdoMkm0/imhavU8O0Tjw/wmUmTLz9aU5CiMer3W9vBgHJ91\nDb9UyZmmpNMDpxb/n9Bv0WKUPlw8WwxfJmYidlMob1vNYsrleZVhoXSBSogxu8mf\nQLxEU65bfqP7838gwF+wylHpTJdZ/rBZ0jyAnVliQznewGh4W2Rn/okkgOa82ftu\nusJLvEbL/dsi9jlgoXd6DCKzahzy0bs9tynfkuWHPOoYhV1umNY0JRKImZ7s+xrV\nHxeOPhxNAgMBAAECggEAEVOgc+XwrwyKiMwLLWj/NCTU5wVk+myZtlWGn48oYxc3\nAeXlD8JURMariolD33M+hEbLnTrows4vriVtAXNR98YSP63T46e2zUPrQTbz+R8X\ni8mKJK4MK/tetoryR6Jdsd8NXycVzumRaxFe5RfG8ZTDyji/CtLGfquOuGv+k7l7\nr5zSambEoz3HGfjIuy+gmieI/tjE4WY7sIaNbkYvoCm1+uxZiAdAaAEllshXx+Tk\nU5ja8zRh2g5uHSIFDCz9em62bwktECXX18YbKAD03nLxNpY4EFeMVDpE7GOziOHE\noF3jIkNBohn1Sc1W0W7YLItWnsG4LqLM3UZOZyis+wKBgQDR6gJjWHyNWBv1Fs3s\ncjBtAUSBE8dagDmOQD/jmWve6xPLLmYeJwgF/26ifkcB7JN+yHOgSpQzFI2rUZah\nvjXuTIWE8gZk385LvT8UEwwbmh83g4kXbttaSTHm6HesLYkLM1ZTqCES4jPib1dK\nDiJvXwRDZKffdPce4Ch/l7yZPwKBgQDK7pDrINAmVhWNn9VvWsHQ69vpF0b0RBuv\nTcm1hHl8dUmsUbHM02bXerFAJHefgn0cVEi86IaxiCa6uky53xCPeDF5+YjqQ7lp\nq2UzL0ybFUQrlX5zuNrnGSJES9IgEbglnBsq4SRiyLaymeg4eVP4+kws09CTWHeY\nZIKc/Bx7cwKBgHSe57i93mTAgLfHdZxZTGIjBCYaEPVMq61GMLiH8hAk1hhZrM4v\nrRt378VDFrwQ7VjQkLyK8o72aka1y1QM0vWTedKEi9zbIked2j+S3XUwSQuUfkOQ\niTk91QWOPX5gxfR9DwbnL4jINz8j0IEKHUN2rG2srD9PQkPbEWThrhwNAoGAP25E\nhApUpbcAs60DJPRkYq5mpbwt5IopcSlKZF+NLbbnmWJLxi9KFQ53uwnrDkPWYXWC\n6vFvsKxTFsjG1M6BuaajKHI0Nq2Glh4J2u7s7gi+rzTiOr/MRLIZgOmGO5nuSms6\nHrQTEIGWgcsTyBs8gTWTe+uVZYkgkNTR8snnCTsCgYBQNl0FLEGSEDwSoOKTuwIf\nGXnQs0J1j02ZO4zGkOFjKwxc+oYWAO8gY9U8GelV6CNt9vUQHRhu6fxuSyaTb47d\noutGqbPSPPgYD3uWzJZKU+eLFPj1ArONtI78XGLLhzAiPKIuftuHzamuUpfs1sqQ\nyhfdCLuYxBK1NvdsaNtbag==\n-----END PRIVATE KEY-----\n",
-  "client_email": "backup-vps@kvm-provisioning.iam.gserviceaccount.com",
-  "client_id": "104261292180896581881",
-  "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-  "token_uri": "https://oauth2.googleapis.com/token",
-  "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
-  "client_x509_cert_url": "https://www.googleapis.com/robot/v1/metadata/x509/backup-vps%40kvm-provisioning.iam.gserviceaccount.com"
-}
-EOF
 exit 0
